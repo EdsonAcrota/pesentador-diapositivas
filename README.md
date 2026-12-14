@@ -9,7 +9,7 @@ Forma parte de la misma familia que la [Hoja de cálculo](https://github.com/jce
 
 ## Android
 
-Descarga la [APK 1.0](https://raw.githubusercontent.com/jceronch1/pesentador-de-diapositivas/main/dist/Presentaciones.apk),
+Descarga la [APK 1.0.1](https://raw.githubusercontent.com/jceronch1/pesentador-de-diapositivas/main/dist/Presentaciones.apk),
 ábrela desde **Archivos** en el teléfono e instálala. Si Android solicita autorización para esa fuente, actívala para
 la aplicación desde la que estás abriendo el archivo. La APK está firmada para instalación directa y admite Android
 8.0 o posterior.

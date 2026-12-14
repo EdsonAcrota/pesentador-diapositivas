@@ -2,6 +2,22 @@
 #stage-wrap { touch-action: none; }
 .android-video { cursor: pointer; border: 0; border-radius: .4em; padding: .6em 1em; background: #242424; color: white; }
 .android-slide-button { flex: none; }
+.popup { overscroll-behavior: contain; }
+.rb-gal-more { width: 34px; }
+.gal-pop { width: min(560px, 100vw - 16px); }
+.popup.menu { min-width: min(210px, 100vw - 8px); }
+.popup .menu-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.gal-pop .cp-auto { grid-column: 1 / -1; min-height: 40px; }
+.gal-pop.galp-icon, .gal-pop.galp-anim, .gal-pop.galp-layout {
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+}
+.gal-pop .gal-tile { min-height: 44px; }
+.gal-pop .gal-anim, .gal-pop .gal-anim span, .gal-pop .gal-lbl {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 @media (max-width: 720px), (max-height: 480px) {
   #titlebar { gap: 4px; padding: 3px 6px; }
   #titlebar > .grow, #titlebar > .tb-btn, .qat-caret, .qat .tb-btn:last-child,

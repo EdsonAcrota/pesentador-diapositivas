@@ -325,19 +325,51 @@
     closeFrom(0);
   }, true);
   window.addEventListener('blur', () => { if (!stack.some((s) => s.keepOnBlur)) closeFrom(0); });
-  let popupViewportWidth = window.innerWidth;
-  window.addEventListener('resize', () => {
-    if (window.AndroidText && window.innerWidth === popupViewportWidth) {
-      // El teclado cambia la altura al tocar Archivo. Conserva el menú y ajusta su área desplazable.
-      for (const popup of stack) {
-        const top = popup.el.getBoundingClientRect().top;
-        popup.el.style.maxHeight = Math.max(80, window.innerHeight - top - 8) + 'px';
+  function positionPopup({ el, at, opts }) {
+    const viewport = window.visualViewport;
+    const left = Math.ceil(viewport?.offsetLeft || 0) + 4;
+    const top = Math.ceil(viewport?.offsetTop || 0) + 4;
+    const width = Math.max(1, Math.floor(viewport?.width || window.innerWidth) - 8);
+    const height = Math.max(1, Math.floor(viewport?.height || window.innerHeight) - 8);
+    const right = left + width, bottom = top + height;
+    // Mide con todo el ancho disponible, incluso al recolocar tras abrir el teclado.
+    el.style.left = left + 'px';
+    el.style.maxWidth = width + 'px';
+    el.style.maxHeight = height + 'px';
+    const w = el.offsetWidth, hh = el.offsetHeight;
+    let x, y, maxH = null;
+    if (at instanceof Element) {
+      const r = at.getBoundingClientRect();
+      if (opts.side === 'right') { x = r.right - 2; y = r.top - 4; } else { x = r.left; y = r.bottom + 2; }
+      if (opts.side === 'right' && x + w > right) x = r.left - w + 2;
+      if (opts.side !== 'right' && y + hh > bottom) {
+        const below = bottom - y, above = r.top - top - 2;
+        const useAbove = !opts.below && (hh <= above || (below < 220 && above > below));
+        maxH = Math.min(height, Math.max(120, useAbove ? above : below));
+        if (useAbove) y = r.top - Math.min(hh, maxH) - 2;
       }
     } else {
-      closeFrom(0);
+      x = at.x;
+      y = at.y;
     }
-    popupViewportWidth = window.innerWidth;
+    // El inicio de una galería puede quedar fuera de la pantalla al deslizar la cinta.
+    if (PR.android && el.classList.contains('gal-pop') && w >= width * 0.8) {
+      x = left + (width - w) / 2;
+    }
+    if (maxH != null) el.style.maxHeight = Math.floor(maxH) + 'px';
+    el.style.left = PR.clamp(Math.round(x), left, right - w) + 'px';
+    el.style.top = PR.clamp(Math.round(y), top, bottom - el.offsetHeight) + 'px';
+  }
+  function repositionPopups() {
+    for (const popup of stack) positionPopup(popup);
+  }
+  window.addEventListener('resize', () => {
+    if (PR.android) repositionPopups();
+    else closeFrom(0);
   });
+  window.visualViewport?.addEventListener('resize', repositionPopups);
+  window.visualViewport?.addEventListener('scroll', repositionPopups);
+
   // Muestra el elemento junto a un ancla (elemento o {x, y}). opts: {side: 'bottom'|'right', level, onClose}
   ui.popup = function (el, at, opts) {
     opts = opts || {};
@@ -345,31 +377,8 @@
     closeFrom(level);
     el.classList.add('popup');
     layer().appendChild(el);
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const w = el.offsetWidth, hh = el.offsetHeight;
-    let x, y, maxH = null;
-    if (at instanceof Element) {
-      const r = at.getBoundingClientRect();
-      if (opts.side === 'right') { x = r.right - 2; y = r.top - 4; } else { x = r.left; y = r.bottom + 2; }
-      if (x + w > vw - 4) x = opts.side === 'right' ? Math.max(4, r.left - w + 2) : Math.max(4, vw - w - 4);
-      if (y + hh > vh - 4) {
-        if (opts.side === 'right') y = Math.max(4, vh - hh - 4);
-        else {
-          // si no cabe debajo: encima solo si cabe entero; si no, debajo con barra de desplazamiento
-          // (así un menú largo nunca tapa la barra de menús ni el botón que lo abrió)
-          const below = vh - r.bottom - 10, above = r.top - 8;
-          if (!opts.below && hh <= above) y = r.top - hh - 2;
-          else if (opts.below || below >= Math.min(hh, 220) || below >= above) { y = r.bottom + 2; maxH = below; }
-          else { maxH = above; y = r.top - Math.min(hh, above) - 2; }
-        }
-      }
-    } else {
-      x = Math.max(4, Math.min(at.x, vw - w - 4));
-      y = Math.max(4, Math.min(at.y, vh - hh - 4));
-    }
-    el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
-    el.style.maxHeight = Math.max(120, maxH != null ? maxH : vh - Math.max(4, y) - 8) + 'px';
-    const rec = { el, anchor: at instanceof Element ? at : null, onClose: opts.onClose, level, keepOnBlur: opts.keepOnBlur };
+    const rec = { el, at, opts, anchor: at instanceof Element ? at : null, onClose: opts.onClose, level, keepOnBlur: opts.keepOnBlur };
+    positionPopup(rec);
     stack.push(rec);
     return () => { const i = stack.indexOf(rec); if (i >= 0) closeFrom(i); };
   };
