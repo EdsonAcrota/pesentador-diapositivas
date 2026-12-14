@@ -1,0 +1,5 @@
+# Clave de firma de Android: nunca subir
+android/.signing/
+android/.build/
+.claude/
+node_modules/

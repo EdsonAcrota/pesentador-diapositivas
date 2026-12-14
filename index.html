@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Presentaciones</title>
+  <meta name="description" content="Programa de presentaciones con diapositivas: temas, animaciones, transiciones, modo moderador, PowerPoint y asistente de IA. Funciona sin instalación.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app" aria-busy="true"><p style="padding:24px;font:14px sans-serif;color:#666">Cargando Presentaciones…</p></div>
+  <noscript><p style="padding:24px;font:14px sans-serif">Presentaciones necesita JavaScript activado.</p></noscript>
+
+  <!-- núcleo y modelo (también se cargan en Node para las pruebas) -->
+  <script src="js/core/base.js"></script>
+  <script src="js/core/themes.js"></script>
+  <script src="js/model/text.js"></script>
+  <script src="js/model/ops.js"></script>
+  <script src="js/model/deck.js"></script>
+  <script src="js/model/smart.js"></script>
+  <script src="js/model/geom.js"></script>
+  <!-- dibujo de las diapositivas -->
+  <script src="js/view/shapes.js"></script>
+  <script src="js/view/chart.js"></script>
+  <script src="js/view/render.js"></script>
+  <!-- paquetes ZIP y XML -->
+  <script src="js/io/zip.js"></script>
+  <script src="js/io/xml.js"></script>
+  <!-- interfaz -->
+  <script src="js/ui/dom.js"></script>
+  <script src="js/ui/anim.js"></script>
+  <script src="js/ui/ribbon.js"></script>
+  <script src="js/ui/chrome.js"></script>
+  <script src="js/ui/thumbs.js"></script>
+  <script src="js/ui/textedit.js"></script>
+  <script src="js/ui/editor.js"></script>
+  <script src="js/ui/panels.js"></script>
+  <script src="js/ui/dialogs.js"></script>
+  <script src="js/ui/commands.js"></script>
+  <script src="js/ui/commands-insert.js"></script>
+  <script src="js/ui/commands-design.js"></script>
+  <script src="js/ui/show.js"></script>
+  <script src="js/ui/assist.js"></script>
+  <!-- archivos: PowerPoint, exportación, plantillas y guardado -->
+  <script src="js/io/pptx.js"></script>
+  <script src="js/io/pptx-write.js"></script>
+  <script src="js/io/export.js"></script>
+  <script src="js/io/templates.js"></script>
+  <script src="js/io/files.js"></script>
+  <!-- aplicación (arranca al cargar la página) -->
+  <script src="js/ui/app.js"></script>
+</body>
+</html>

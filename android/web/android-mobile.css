@@ -1,0 +1,32 @@
+/* El lienzo gestiona el zoom y el arrastre. Los menús y diálogos conservan el desplazamiento nativo. */
+#stage-wrap { touch-action: none; }
+.android-video { cursor: pointer; border: 0; border-radius: .4em; padding: .6em 1em; background: #242424; color: white; }
+.android-slide-button { flex: none; }
+@media (max-width: 720px), (max-height: 480px) {
+  #titlebar { gap: 4px; padding: 3px 6px; }
+  #titlebar > .grow, #titlebar > .tb-btn, .qat-caret, .qat .tb-btn:last-child,
+  #search-box > span:not(.ico), #present-btn > span:not(.ico) { display: none; }
+  #search-box { width: 34px; justify-content: center; padding: 0; }
+  #doc-title { min-width: 48px; flex: 1; width: 0; }
+  #menubar { padding-inline: 4px; }
+  #menubar .rb-toggle { position: sticky; right: 0; z-index: 2; background: var(--panel); }
+  #statusbar { height: auto; min-height: 38px; padding-inline: 2px; gap: 1px; overflow-x: auto; scrollbar-width: none; }
+  #statusbar > * { flex-shrink: 0; }
+  #statusbar .st-lang, #st-cm, #st-a11y, #st-notes > span:not(.ico), .st-views, #zoom-range { display: none; }
+  #statusbar .tb-btn { min-width: 32px; }
+  .dlg-body { min-width: 0; }
+  #thumbs { max-width: 28vw; }
+}
+@media (max-width: 370px) {
+  #titlebar .app-ico, .qat .tb-btn:nth-last-child(2) { display: none; }
+  #zoom > .tb-btn:not(:last-child) { display: none; }
+}
+/* En horizontal, dos filas dejan espacio al lienzo aun con la cinta desplegada. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #titlebar { padding-block: 0; }
+  #ribbon .rb-body { min-height: 74px; }
+  #ribbon .rb-stack, #ribbon .rb-gallery { grid-template-rows: repeat(2, 34px); }
+  #ribbon .rb-rows { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 34px); }
+  #ribbon .rb-l, #ribbon .rb-bigsplit { height: 72px; }
+  #ribbon .rb-bs-main, #ribbon .rb-bs-arrow { height: 36px; }
+}
