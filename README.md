@@ -9,10 +9,12 @@ Forma parte de la misma familia que la [Hoja de cálculo](https://github.com/jce
 
 ## Android
 
-Descarga la [APK 1.0.1](https://raw.githubusercontent.com/jceronch1/pesentador-de-diapositivas/main/dist/Presentaciones.apk),
+Descarga la [APK 1.0.2](https://raw.githubusercontent.com/jceronch1/pesentador-de-diapositivas/main/dist/Presentaciones.apk),
 ábrela desde **Archivos** en el teléfono e instálala. Si Android solicita autorización para esa fuente, actívala para
 la aplicación desde la que estás abriendo el archivo. La APK está firmada para instalación directa y admite Android
 8.0 o posterior.
+
+Instala la APK encima de la versión anterior pulsando **Actualizar**. En el gestor de archivos, toca un archivo **.pptx** y selecciona **Abrir con → Presentaciones** si Android te ofrece varias aplicaciones.
 
 - Desliza la fila de pestañas (Archivo, Inicio, Insertar…) con el dedo para ver todas; la flecha **^** recoge la cinta
   para dejar más espacio a la diapositiva.

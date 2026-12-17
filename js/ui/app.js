@@ -15,6 +15,47 @@
   const MIME = 'application/x-presentaciones';
   const TE = () => PR.textedit;
 
+
+  // Reuse the regular importer once restoration of the last document has finished.
+  function listenForDocuments() {
+    const extensions = {
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+      'application/vnd.ms-powerpoint.presentation.macroenabled.12': 'pptm',
+      'application/vnd.openxmlformats-officedocument.presentationml.slideshow': 'ppsx',
+      'application/vnd.ms-powerpoint.slideshow.macroenabled.12': 'ppsm',
+      'application/vnd.openxmlformats-officedocument.presentationml.template': 'potx',
+      'application/vnd.ms-powerpoint.template.macroenabled.12': 'potm',
+    };
+    const supported = new Set(Object.values(extensions).concat([]));
+    async function receive() {
+      try {
+        const response = await fetch('/incoming-document', { cache: 'no-store' });
+        if (response.status === 204) return false;
+        if (!response.ok) throw new Error('Android no permitió leer el archivo. Ábrelo desde el menú Archivo.');
+        const type = (response.headers.get('Content-Type') || '').split(';')[0].toLowerCase();
+        let name = decodeURIComponent(response.headers.get('X-Document-Name') || 'Documento')
+          .replace(/[\\/\x00-\x1f]/g, '-').trim() || 'Documento';
+        const ext = name.split('.').pop().toLowerCase();
+        if (!supported.has(ext)) {
+          if (!extensions[type]) throw new Error('El formato del archivo no es compatible.');
+          name += '.' + extensions[type];
+        }
+        const blob = await response.blob();
+        if (PR.files.pending || PR.textedit.active) {
+          const proceed = await ui.confirm('Hay cambios pendientes. ¿Quieres abrir «' + name + '» y sustituir el contenido actual?', { ok: 'Abrir' });
+          if (!proceed) return true;
+        }
+        await PR.files.openFile(new File([blob], name, { type }));
+      } catch (error) {
+        ui.alert(error.message || 'No se pudo leer el archivo.', 'Abrir archivo');
+      }
+      return true;
+    }
+    let queue = receive();
+    window.addEventListener('office-open', () => { queue = queue.then(receive, receive); });
+    return queue;
+  }
+
   const A = (PR.app = {
     deck: null, cur: 0, sel: [], scope: null, slideSel: new Set(), cellSel: null,
     view: 'normal', zoom: 'fit', z: 1, prefs: loadPrefs(), tool: null, painter: null, clip: null, quiet: false,
@@ -43,6 +84,7 @@
       document.getElementById('app').removeAttribute('aria-busy');
       window.addEventListener('beforeunload', () => PR.files.flush());
       document.addEventListener('visibilitychange', () => { if (document.hidden) PR.files.flush(); });
+      if (window.AndroidSlides && await listenForDocuments()) return;
       // el primer arranque enseña una guía breve
       if (!localStorage.getItem('pr.welcome')) { try { localStorage.setItem('pr.welcome', '1'); } catch (e) { /* */ } setTimeout(() => PR.dialogs.welcome(), 400); }
     },

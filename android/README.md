@@ -2,6 +2,8 @@
 
 Abre `dist/Presentaciones.apk` en un dispositivo con Android 8.0 o posterior para instalar la aplicación. Si Android lo solicita, permite la instalación desde la aplicación con la que abriste el archivo.
 
+Instala la APK encima de la versión anterior pulsando **Actualizar**. En el gestor de archivos, toca un archivo **.pptx** y selecciona **Abrir con → Presentaciones** si Android te ofrece varias aplicaciones.
+
 El editor y los temas están incluidos en la APK. La presentación actual se guarda en el dispositivo. En **Archivo → Guardar como** puedes elegir PowerPoint y guardar una copia en la carpeta que prefieras. **Archivo → Abrir** permite recuperarla. La IA con un proveedor remoto y los enlaces a vídeos requieren conexión.
 
 ## Compilar en Windows
