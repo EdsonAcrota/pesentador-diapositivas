@@ -22,7 +22,7 @@
     close = ui.dialog({
       title: 'Te damos la bienvenida a Presentaciones', width: 660,
       body: h('div.wl',
-        h('p.dlg-msg', 'Crea presentaciones con diapositivas, temas, animaciones, transiciones, modo moderador y un asistente de IA, sin instalar nada. Tu trabajo se guarda solo en este navegador.'),
+        h('p.dlg-msg', 'Crea presentaciones con diapositivas, temas, animaciones, transiciones, modo moderador y un asistente de IA, sin instalar nada. Tu trabajo se guarda solo: en el .pptx que abras o, si es nuevo, en este navegador hasta que elijas un archivo con Ctrl+S.'),
         h('div.wl-grid',
           card('fileNew', 'Presentación en blanco', 'Empieza con una diapositiva de título.', () => A().focusEditor()),
           card('template', 'Plantillas y temas', 'Elige un diseño ya preparado.', () => D.templates()),
@@ -159,7 +159,7 @@
     const a = A(), p = a.prefs;
     const author = h('input.inp', { type: 'text', value: p.author || '', placeholder: 'Tu nombre (aparece en los comentarios)' });
     const units = ui.select([['cm', 'Centímetros'], ['in', 'Pulgadas']], p.units || 'cm');
-    const dark = ui.check('Modo oscuro', !!p.dark), autosave = ui.check('Guardar automáticamente en este navegador', p.autosave !== false), spell = ui.check('Revisar la ortografía al escribir', p.spell !== false);
+    const dark = ui.check('Modo oscuro', !!p.dark), autosave = ui.check('Guardar automáticamente (en el archivo abierto y en este navegador)', p.autosave !== false), spell = ui.check('Revisar la ortografía al escribir', p.spell !== false);
     const snap = ui.check('Ajustar los objetos a la cuadrícula', p.snap !== false), smart = ui.check('Mostrar guías inteligentes al mover', p.smart !== false);
     const gridCm = numBox(p.gridCm || 0.4, 'cm', 70);
     const welcome = ui.check('Mostrar la bienvenida al abrir', !localStorage.getItem('pr.welcome'));
@@ -206,7 +206,7 @@
         sec('Animar', ['Transiciones: elige el efecto (Transformación anima los objetos que se repiten entre diapositivas), la duración y cuándo avanzar.', 'Animaciones: entrada, énfasis, salida y trayectorias. El panel de animación ordena los efectos y su sincronización.']),
         sec('Presentar', ['F5 empieza; la vista Moderador muestra las notas, la siguiente diapositiva y el cronómetro.', 'Durante la presentación: lápiz, marcador, puntero láser, subtítulos en directo, zoom y vista de todas las diapositivas.', 'Ensayar intervalos guarda el tiempo de cada diapositiva; el Entrenador de orador te da consejos sobre ritmo y muletillas.']),
         sec('IA', ['Pestaña IA: crea una presentación a partir de un tema o un texto, reescribe, traduce, genera notas del orador, texto alternativo, agenda, resumen y cuestionarios.', 'Configura el proveedor una vez (Claude, otros compatibles con OpenAI u Ollama en local). Tu presentación no sale del equipo salvo cuando pides algo a la IA.']),
-        sec('Guardar', ['Todo se guarda solo en este navegador (Archivo › Versiones para volver atrás). Guarda como .pptx para PowerPoint, .json para conservarlo todo o exporta a PDF, imágenes, vídeo o página web.'])),
+        sec('Guardar', ['Si abres un .pptx con Archivo › Abrir en Chrome o Edge, los cambios se guardan solos en ese mismo archivo; el estado aparece junto al título y Ctrl+S reintenta si algo falla.', 'Además, el navegador conserva la presentación y sus versiones (Archivo › Historial de versiones). Guarda como .pptx para PowerPoint, .json para conservarlo todo o exporta a PDF, imágenes, vídeo o página web.'])),
       buttons: [{ label: 'Atajos de teclado', action: () => { setTimeout(D.shortcuts, 0); } }, { label: 'Cerrar', primary: true }],
     });
   };

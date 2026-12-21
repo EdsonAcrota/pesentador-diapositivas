@@ -208,7 +208,7 @@
       C.els.stA11y.lastChild.textContent = bad ? ' Accesibilidad: revisar (' + bad + ')' : ' Accesibilidad: todo correcto';
       C.els.stA11y.classList.toggle('warn', bad > 0);
     }, 1200),
-    setSaved(text) { C.els.save.textContent = text || ''; },
+    setSaved(text, warn) { const e = C.els.save; e.textContent = text || ''; e.title = text || ''; e.classList.toggle('warn', !!warn); },
 
     selChanged() {
       C.computeState();

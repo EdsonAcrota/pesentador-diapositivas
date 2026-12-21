@@ -136,7 +136,7 @@
           k++;
         } else if (/^video\//.test(type)) await C.insertMediaFile(f, 'video', pt);
         else if (/^audio\//.test(type)) await C.insertMediaFile(f, 'audio', pt);
-        else if (/^(pptx|potx|ppsx|prs|json)$/.test(ext)) await C.deckFile(f);
+        else if (/^(pptx|pptm|potx|potm|ppsx|ppsm|prs|json)$/.test(ext)) await C.deckFile(f);
         else if (/^(txt|md|markdown)$/.test(ext)) D().outlineImport(await f.text());
         else ui.toast('No se puede insertar «' + f.name + '»: tipo de archivo no admitido.');
       } catch (e) { console.error(e); ui.toast('No se pudo insertar «' + f.name + '».'); }
@@ -144,7 +144,7 @@
   };
   C.deckFile = async function (f) {
     const v = await C.choose('¿Qué quieres hacer con «' + f.name + '»?', [['open', 'Abrir la presentación'], ['reuse', 'Insertar sus diapositivas']]);
-    if (v === 'open') PR.files.openFile(f);
+    if (v === 'open') PR.files.openDropped(f);
     else if (v === 'reuse') D().reuseSlides(f);
   };
 

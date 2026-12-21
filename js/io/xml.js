@@ -1,6 +1,8 @@
 /* Analizador XML ligero (sin DOMParser, para que funcione igual en el navegador y en Node).
    Normaliza los prefijos de los espacios de nombres conocidos de Office (p:, a:, r:, c:, w:…)
    aunque el archivo use otros. Nodo: {n: nombre, a: atributos, c: hijos} o {t: texto}.
+   Cada elemento recuerda su sitio en el texto original (s: inicio, h: fin de la etiqueta de apertura,
+   z: inicio de la de cierre, e: final) para poder cambiar solo una parte al guardar.
    (Copiado del procesador de texto, con los espacios de nombres de PowerPoint añadidos.) */
 (function (root) {
   'use strict';
@@ -78,8 +80,8 @@
       }
       if (c1 === '/') {
         const e = s.indexOf('>', lt);
-        if (stack.length > 1) { stack.pop(); nsStack.pop(); }
         i = e < 0 ? len : e + 1;
+        if (stack.length > 1) { const done = stack.pop(); done.z = lt; done.e = i; nsStack.pop(); }
         continue;
       }
       // etiqueta de apertura
@@ -109,7 +111,7 @@
       }
       const scope = Object.create(nsStack[nsStack.length - 1]);
       for (const [an, v] of rawAttrs) { if (an === 'xmlns') scope[''] = v; else if (an.startsWith('xmlns:')) scope[an.slice(6)] = v; }
-      const node = { n: canon(qname, scope, false), a: {}, c: [] };
+      const node = { n: canon(qname, scope, false), a: {}, c: [], s: lt, h: j, z: j, e: j };
       for (const [an, v] of rawAttrs) if (an !== 'xmlns' && !an.startsWith('xmlns:')) node.a[canon(an, scope, true)] = v;
       stack[stack.length - 1].c.push(node);
       if (!selfClose) { stack.push(node); nsStack.push(scope); }

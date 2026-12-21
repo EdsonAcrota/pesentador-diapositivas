@@ -11,7 +11,7 @@
     if (typeof DecompressionStream === 'undefined') throw new Error('Este navegador no puede descomprimir archivos de PowerPoint. Actualízalo a una versión reciente.');
     return pipe(u8, new DecompressionStream('deflate-raw'));
   }
-  // files: [{name, data: string | Uint8Array}]
+  // files: [{name, data: string | Uint8Array}]; con «packed» (de unzip) se copia tal cual, sin volver a comprimir
   async function zip(files, mime) {
     const enc = new TextEncoder(), parts = [], central = [];
     const now = new Date();
@@ -19,18 +19,23 @@
     const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
     let offset = 0;
     for (const f of files) {
-      const name = enc.encode(f.name), raw = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
-      const crc = crc32(raw);
-      let comp = raw.length > 100 && !f.store ? await deflate(raw) : null, method = 8;
-      if (!comp || comp.length >= raw.length) { comp = raw; method = 0; }
+      const name = enc.encode(f.name);
+      let crc, comp, method, size;
+      if (f.packed) ({ crc, data: comp, method, size } = f.packed);
+      else {
+        const raw = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+        crc = crc32(raw); size = raw.length; method = 8;
+        comp = size > 100 && !f.store ? await deflate(raw) : null;
+        if (!comp || comp.length >= size) { comp = raw; method = 0; }
+      }
       const lh = new DataView(new ArrayBuffer(30));
       lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
       lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true); lh.setUint32(18, comp.length, true);
-      lh.setUint32(22, raw.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      lh.setUint32(22, size, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
       parts.push(new Uint8Array(lh.buffer), name, comp);
       const ch = new DataView(new ArrayBuffer(46));
       ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, method, true);
-      ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true); ch.setUint32(20, comp.length, true); ch.setUint32(24, raw.length, true);
+      ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true); ch.setUint32(20, comp.length, true); ch.setUint32(24, size, true);
       ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
       central.push(new Uint8Array(ch.buffer), name);
       offset += 30 + name.length + comp.length;
@@ -47,13 +52,13 @@
     const count = dv.getUint16(e + 10, true), dec = new TextDecoder(), entries = {};
     let p = dv.getUint32(e + 16, true);
     for (let k = 0; k < count && p + 46 <= u8.length && dv.getUint32(p, true) === 0x02014b50; k++) {
-      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true);
+      const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), size = dv.getUint32(p + 24, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true);
       const xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
       const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen)).replace(/^\//, '').replace(/\\/g, '/');
       p += 46 + nlen + xlen + clen;
       if (loff + 30 > u8.length) continue;
       const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
-      entries[name] = { method, data: u8.subarray(start, start + csize) };
+      entries[name] = { method, crc, size, data: u8.subarray(start, start + csize) };
     }
     const lower = {};
     for (const n in entries) lower[n.toLowerCase()] = n;
@@ -67,6 +72,7 @@
       names: () => Object.keys(entries),
       has: (n) => String(n).toLowerCase().replace(/^\//, '') in lower,
       bytes,
+      packed: (n) => entries[n],
       async text(n) { const b = await bytes(n); return b ? new TextDecoder('utf-8').decode(b) : null; },
     };
   }

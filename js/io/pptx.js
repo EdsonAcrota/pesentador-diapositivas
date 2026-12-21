@@ -111,6 +111,7 @@
     if (pc.cache.has(path)) return pc.cache.get(path);
     const t = await pc.z.text(path);
     const doc = t ? X.parse(t) : null;
+    if (pc.texts && t) pc.texts.set(path, t);
     pc.cache.set(path, doc);
     return doc;
   }
@@ -697,6 +698,8 @@
   }
 
   // ---------------------------------------------------------------- elementos
+  // contenido de un objeto sin lo que cambia solo (identificadores y ajuste automático del texto)
+  const bare = (el) => JSON.stringify(el, (k, v) => (k === 'id' || k === 'o' || k === 'fs' ? undefined : v));
   const NODE_OK = new Set(['p:sp', 'p:pic', 'p:grpSp', 'p:graphicFrame', 'p:cxnSp']);
   const REQ_OK = new Set(['p14', 'a14', 'p15', 'a15', 'p16', 'a16', 'p159', 'p188', 'v', 'o', 'asvg', 'c14', 'wps', 'a1611', 'p1611']);
   const reqOk = (req) => String(req || '').split(/\s+/).filter(Boolean).every((r) => REQ_OK.has(r));
@@ -709,14 +712,15 @@
   async function readTree(tree, pc, xf, out) {
     out = out || [];
     for (const n of els(tree)) {
-      if (n.n === 'mc:AlternateContent') { for (const m of pickAlt(n)) await readNode(m, pc, xf, out); continue; }
+      if (n.n === 'mc:AlternateContent') { for (const m of pickAlt(n)) await readNode(m, pc, xf, out, n); continue; }
       await readNode(n, pc, xf, out);
     }
     return out;
   }
-  async function readNode(n, pc, xf, out) {
+  async function readNode(n, pc, xf, out, wrap) {
     if (!NODE_OK.has(n.n)) return;
     let el = null;
+    const key = pc.track ? pc.track.pre + pc.track.n++ : null;
     try {
       if (n.n === 'p:sp') el = await readSp(n, pc, xf);
       else if (n.n === 'p:cxnSp') el = await readSp(n, pc, xf);
@@ -724,7 +728,12 @@
       else if (n.n === 'p:grpSp') el = await readGrp(n, pc, xf);
       else el = await readFrame(n, pc, xf);
     } catch (e) { pc.warn('No se pudo leer un objeto (' + n.n + '): ' + (e && e.message)); return; }
-    if (Array.isArray(el)) out.push(...el); else if (el) out.push(el);
+    if (Array.isArray(el)) out.push(...el);
+    else if (el) {
+      // cada objeto recuerda de qué parte del archivo salió: al guardar solo se reescribe lo que cambió
+      if (key) { el.o = key; pc.track.units.set(key, { key, node: n, wrap: wrap || null, xf, src: pc.track, json: bare(el), type: el.type }); }
+      out.push(el);
+    }
   }
   function readBox(xfrm, xf) {
     const off = kid(xfrm, 'a:off'), ext = kid(xfrm, 'a:ext');
@@ -953,7 +962,7 @@
     if (/chart$/.test(uri)) { const ch = X.find(gd, 'c:chart'), r = ch && pc.rels.get(attr(ch, 'r:id')); if (r) return readChartEl(n, pc, box, r.target); }
     if (/diagram$/.test(uri)) return readDiagram(n, gd, pc, box, xf);
     const pic = X.find(gd, 'p:pic');
-    if (pic) { const el = await readPic(pic, pc, xf, box); if (el) { const cnv = kid(nvOf(n), 'p:cNvPr'); if (attr(cnv, 'name')) el.name = attr(cnv, 'name'); } return el; }
+    if (pic) { const el = await readPic(pic, pc, xf, box); if (el) { const cnv = kid(nvOf(n), 'p:cNvPr'); if (attr(cnv, 'name')) el.name = attr(cnv, 'name'); if (attr(cnv, 'id') != null && pc.spMap) pc.spMap.set(attr(cnv, 'id'), el.id); } return el; }
     return null;
   }
   // tablas
@@ -1128,7 +1137,7 @@
     renameNs(tree);
     const sub = Object.create(pc);
     sub.rels = await rels(pc.z, draw);
-    sub.spMap = null;
+    sub.spMap = null; sub.track = null;
     const el = baseEl(n, 'group', pc, box);
     delete el.flipH; delete el.flipV;
     el.els = await readTree(tree, sub, { ox: 0, oy: 0, sx: xf.sx, sy: xf.sy });
@@ -1406,6 +1415,9 @@
 
   // ---------------------------------------------------------------- copia exacta guardada por esta aplicación
   async function readOwn(ctx, prels, slideList) {
+    // si otro programa volvió a guardar el archivo, manda lo que hay en él (puede llevar cambios que la huella no ve)
+    const app = await ctx.z.text('docProps/app.xml');
+    if (app && !/<Application>Presentaciones<\/Application>/.test(app)) return null;
     for (const r of prels.values()) {
       if (r.type !== 'customXml' || r.ext) continue;
       const t = await ctx.z.text(r.target);
@@ -1440,7 +1452,7 @@
   async function read(buf) {
     const z = PR.zip.unzip(buf);
     const warnings = [];
-    const ctx = { z, cache: new Map(), media: {}, mediaByPath: new Map(), mediaBytes: new Map(), warnings, warn: (m) => { if (warnings.length < 50) warnings.push(m); }, rels: new Map(), fmt: { fill: [], ln: [], fx: [], bg: [] } };
+    const ctx = { z, texts: new Map(), cache: new Map(), media: {}, mediaByPath: new Map(), mediaBytes: new Map(), warnings, warn: (m) => { if (warnings.length < 50) warnings.push(m); }, rels: new Map(), fmt: { fill: [], ln: [], fx: [], bg: [] } };
     const rootRels = await rels(z, '');
     const off = relOfType(rootRels, 'officeDocument');
     const presPath = off ? off.target : 'ppt/presentation.xml';
@@ -1451,6 +1463,8 @@
     const slideList = kids(kid(P, 'p:sldIdLst'), 'p:sldId').map((s) => ({ sid: attr(s, 'id'), r: prels.get(attr(s, 'r:id')) })).filter((s) => s.r && !s.r.ext && z.has(s.r.target));
     const own = await readOwn(ctx, prels, slideList);
     if (own) return own;
+    // procedencia: lo necesario para guardar en el archivo original cambiando solo lo que se edite (pptx-patch.js)
+    const org = { id: PR.uid('o'), z, texts: ctx.texts, presPath, pres: P, prels, slides: new Map(), layouts: new Map(), hidden: 0, mediaByPath: ctx.mediaByPath, mediaBytes: ctx.mediaBytes };
 
     // tamaño
     const sz = kid(P, 'p:sldSz');
@@ -1513,8 +1527,10 @@
       const lr = relOfType(srels, 'slideLayout');
       const lay = lr ? await layoutInfo(ctx, lr.target) : null;
       const mi = lay && lay.master ? await masterInfo(ctx, lay.master) : m0;
-      const s = { id: ids[i], layout: modelLayout(lay), els: [], anims: [], comments: [], notes: '', hidden: attr(sld, 'show') === '0', trans: null, bg: null };
+      const s = { id: ids[i], o: org.id + ':' + r.target, layout: modelLayout(lay), els: [], anims: [], comments: [], notes: '', hidden: attr(sld, 'show') === '0', trans: null, bg: null };
       const pc = Object.create(ctx);
+      const track = { pre: org.id + ':' + i + '.', n: 0, units: new Map(), path: r.target };
+      const backTrack = { pre: org.id + ':L' + i + '.', n: 0, units: new Map(), path: null };
       pc.rels = srels; pc.spMap = new Map(); pc.slideNum = i + 1;
       pc.layoutPhs = lay ? lay.phs : []; pc.masterPhs = mi ? mi.phs : []; pc.txStyles = mi ? mi.txStyles : {};
       const ovr = X.find(kid(sld, 'p:clrMapOvr'), 'a:overrideClrMapping');
@@ -1535,11 +1551,11 @@
       else {
         if (lay && !lay.showMasterSp) s.hideMaster = true;
         if (mi && mi !== m0 && (!lay || lay.showMasterSp)) {
-          const mpc = Object.create(pc); mpc.rels = mi.rels; mpc.skipPh = true; mpc.spMap = null;
+          const mpc = Object.create(pc); mpc.rels = mi.rels; mpc.skipPh = true; mpc.spMap = null; mpc.track = backTrack;
           back = back.concat(await readTree(mi.tree, mpc, XF0));
           s.hideMaster = true;
         }
-        if (lay) { const lpc = Object.create(pc); lpc.rels = lay.rels; lpc.skipPh = true; lpc.spMap = null; back = back.concat(await readTree(lay.tree, lpc, XF0)); }
+        if (lay) { const lpc = Object.create(pc); lpc.rels = lay.rels; lpc.skipPh = true; lpc.spMap = null; lpc.track = backTrack; back = back.concat(await readTree(lay.tree, lpc, XF0)); }
       }
       // marcadores del pie de página
       const foot = {};
@@ -1550,6 +1566,7 @@
       };
       const tree = X.find(cSld, 'p:spTree');
       pc.phPlan = planPh(tree, s.layout);
+      pc.track = track;
       s.els = back.concat(await readTree(tree, pc, XF0));
       footSeen.push({ s, foot });
       s.notes = await readNotes(pc);
@@ -1558,6 +1575,10 @@
       if (tr) { if (tr.trans) s.trans = tr.trans; if (tr.advance) s.advance = tr.advance; }
       s.anims = readTiming(sld, pc);
       d.slides.push(s);
+      const known = new Set(Array.from(track.units.values(), (u) => u.wrap || u.node));
+      const shown = (n) => known.has(n) || els(n).some(shown);
+      for (const n of els(tree)) if (!/^p:(nvGrpSpPr|grpSpPr|extLst)$/.test(n.n) && !foot[(phOf(n) || {}).type] && !shown(n)) org.hidden++;
+      org.slides.set(r.target, { path: r.target, sid: slideList[i].sid, node: sld, tree, units: track.units, layout: lr ? lr.target : null, clrMap: pc.clrMap, lit: pc.lit || null, model: s, back: back.map((e) => [e.o, bare(e)]) });
     }
     // pie de página: lo que muestran las diapositivas
     const anyF = (k) => footSeen.some((x) => x.foot[k]);
@@ -1610,11 +1631,21 @@
     }
     if (!d.title) { const s0 = d.slides[0]; const t = s0 && s0.els.find((e) => e.ph && /itle$/.test(e.ph.t) && e.tx); d.title = (t && T.plain(t.tx.paras, ' ').trim().slice(0, 80)) || 'Presentación'; }
     d.warnings = warnings.length ? warnings : undefined;
-    return PR.Deck ? PR.Deck.normalize(d) : d;
+    const out = PR.Deck ? PR.Deck.normalize(d) : d;
+    // estado de partida, para saber después qué cambió
+    org.base = JSON.parse(JSON.stringify(Object.assign({}, out, { slides: [], media: null })));
+    org.order = out.slides.filter((s) => s.o).map((s) => s.id);
+    for (const o of org.slides.values()) o.model = PR.clone(o.model);
+    org.ctx = ctx; org.theme = m0 && relOfType(m0.rels, 'theme') ? relOfType(m0.rels, 'theme').target : null;
+    ctx.org = org;
+    Object.defineProperty(out, 'origin', { value: org, configurable: true });
+    return out;
   }
 
   PR.pptx = Object.assign(PR.pptx || {}, {
     read, readTheme, fingerprint, imgSize, sniff, parseTheme,
+    // piezas que usa pptx-patch.js
+    IN: { rels, resolve, bare, layoutInfo, modelLayout, phOf, relOfType, paraTexts, childXf, readBox, truthy },
     // tablas compartidas con la escritura
     MAPS: { ADJ_NAMES, LAYOUT_IN, LAYOUT_OUT, ENTR_OUT, EXIT_OUT, EMPH_OUT, SUB_OUT, TDIR_OUT, JUMP_OUT, TBL_ID_OUT, NS, SHAPE_FALLBACK },
   });

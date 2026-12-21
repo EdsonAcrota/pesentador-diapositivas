@@ -429,6 +429,69 @@ function richDeck() {
   const again = await roundTrip(PR.Deck.normalize(im));
   same('importar y volver a guardar', PR.Deck.normalize(im), again.back);
 
+  // ---------------------------------------------------------------- guardar en el archivo original
+  {
+    // el mismo paquete como si lo hubiera hecho PowerPoint, con partes que esta aplicación no conoce
+    const outside = [];
+    for (const n of names) {
+      if (/^customXml\//.test(n)) continue;
+      let t = /\.(xml|rels)$/.test(n) ? await z.text(n) : await z.bytes(n);
+      if (n === 'docProps/app.xml') t = t.replace(/<Application>[^<]*/, '<Application>Microsoft Office PowerPoint');
+      if (n === '_rels/.rels') t = t.replace(/<Relationship [^>]*customXml[^>]*\/>/g, '');
+      if (n === 'ppt/slides/slide2.xml') t = t.replace('</p:spTree>', '<p:contentPart xmlns:x="urn:x" x:dato="se conserva"/></p:spTree>');
+      if (n === '[Content_Types].xml') t = t.replace(/<Override [^>]*customXml[^>]*\/>/g, '').replace('</Types>', '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>');
+      if (n === 'ppt/_rels/presentation.xml.rels') t = t.replace('</Relationships>', '<Relationship Id="rId900" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>');
+      outside.push({ name: n, data: t });
+    }
+    outside.push({ name: 'ppt/vbaProject.bin', data: new Uint8Array([1, 2, 3, 4]) });
+    const src = new Uint8Array(await (await PR.zip.zip(outside)).arrayBuffer());
+    const open = async () => { const data = await PR.pptx.read(src), org = data.origin; return { org, deck: new PR.Deck(PR.clone(data)) }; };
+    // partes distintas entre el original y lo guardado (sin contar la fecha de modificación)
+    const diff = async (blob) => {
+      const a = PR.zip.unzip(src), b = PR.zip.unzip(new Uint8Array(await blob.arrayBuffer())), out = [];
+      for (const n of new Set(a.names().concat(b.names()))) {
+        if (n === 'docProps/core.xml') continue;
+        const x = a.names().includes(n) && await a.bytes(n), y = b.names().includes(n) && await b.bytes(n);
+        if (!x || !y) out.push((x ? '-' : '+') + n);
+        else if (Buffer.compare(Buffer.from(x), Buffer.from(y))) out.push(n);
+      }
+      return out.sort();
+    };
+    const edit = async (fn, opts) => { const t = await open(); if (opts && opts.kindIn) t.org.kind = opts.kindIn; t.deck.tx('x', () => fn(t.deck.data, t.deck)); return PR.pptx.save(t.deck.data, t.org, opts || {}); };
+    const own = (s) => s.els.filter((e) => !String(e.o).includes(':L'));
+    const reread = async (r) => PR.pptx.read(new Uint8Array(await r.blob.arrayBuffer()));
+
+    let r = await edit(() => {});
+    check('original: sin cambios no se modifica ninguna parte', [await diff(r.blob), r.losses], [[], []]);
+    r = await edit((x) => { O.setTitle(x, x.slides[1], 'Otro título & <más>'); });
+    check('original: editar un título solo cambia su diapositiva', [await diff(r.blob), r.losses], [['ppt/slides/slide2.xml'], []]);
+    ok('original: conserva los objetos desconocidos de la diapositiva editada', (await PR.zip.unzip(new Uint8Array(await r.blob.arrayBuffer())).text('ppt/slides/slide2.xml')).includes('x:dato="se conserva"'));
+    let bk = await reread(r);
+    check('original: el texto editado se lee', O.title(bk.slides[1]), 'Otro título & <más>');
+    check('original: conserva el formato del resto', own(bk.slides[1])[1].tx.paras[0].runs[1].b, true);
+    r = await edit((x) => { const e = own(x.slides[1]).find((q) => q.type === 'shape' && !q.ph); e.x += 20; e.fill = { t: 'solid', c: 'acc3' }; });
+    bk = await reread(r);
+    const moved = own(bk.slides[1]).find((q) => q.type === 'shape' && !q.ph);
+    check('original: mover y rellenar una forma', [await diff(r.blob), Math.round(moved.x), moved.fill], [['ppt/slides/slide2.xml'], 620, { t: 'solid', c: 'acc3' }]);
+    r = await edit((x) => { x.slides.reverse(); });
+    check('original: cambiar el orden solo toca la presentación', [await diff(r.blob), (await reread(r)).slides.map((s) => O.title(s))], [['ppt/presentation.xml'], im.slides.map((s) => O.title(s)).reverse().map((t) => t.replace(' (editado)', ''))]);
+    r = await edit((x) => { O.delSlides(x, [x.slides[2].id]); });
+    check('original: borrar una diapositiva quita sus partes', [(await diff(r.blob)).includes('-ppt/slides/slide3.xml'), (await reread(r)).slides.length], [true, 3]);
+    r = await edit((x) => { O.dupSlides(x, [x.slides[1].id]); O.addSlide(x, 'content', 0); });
+    bk = await reread(r);
+    check('original: duplicar y añadir diapositivas', [bk.slides.length, O.title(bk.slides[2]) === O.title(bk.slides[3]), r.losses], [6, true, []]);
+
+    const L = PR.pptx.LOSS;
+    r = await edit((x) => { for (const s of x.slides) O.walk(s.els, (e) => { if (e.type === 'chart') e.chart.series[0].v[0] = 77; }); });
+    check('original: editar un gráfico avisa de lo que se pierde', r.losses, [L.chart]);
+    r = await edit((x) => { x.theme = TH.build(TH.THEMES[3].id); });
+    check('original: cambiar el tema avisa y reescribe todo', [r.losses, r.full], [[L.design], true]);
+    r = await edit((x) => { O.setTitle(x, x.slides[0], 'Con macros'); }, { kindIn: 'pptm', kind: 'pptm' });
+    check('original: un .pptm conserva sus macros', [await diff(r.blob), r.losses], [['ppt/slides/slide1.xml'], []]);
+    r = await edit(() => {}, { kindIn: 'pptm', kind: 'pptx' });
+    check('original: pasar de .pptm a .pptx avisa', r.losses, [L.macros]);
+  }
+
   // ---------------------------------------------------------------- plantillas
   for (const t of PR.templates.list()) {
     let td;

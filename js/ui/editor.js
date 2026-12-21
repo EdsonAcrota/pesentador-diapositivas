@@ -67,6 +67,9 @@
         const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
         if (!files.length) return;
         e.preventDefault();
+        // con acceso al archivo arrastrado, si se abre se puede guardar en él
+        const it = files.length === 1 && e.dataTransfer.items && e.dataTransfer.items[0];
+        if (it && it.getAsFileSystemHandle) PR.files.dropped = { file: files[0], handle: it.getAsFileSystemHandle().catch(() => null) };
         PR.cmds.insertFiles(files, pt(e));
       });
       ws.addEventListener('focus', () => { A().focusArea = 'stage'; });
