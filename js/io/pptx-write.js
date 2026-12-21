@@ -947,7 +947,7 @@
   // ---------------------------------------------------------------- multimedia del paquete
   function makePkg(d, opts, files, warn) {
     const parts = new Map(), extra = new Map(), sizes = new Map(), defaults = new Map();
-    let nImg = 0, nMed = 0;
+    let nImg = opts.firstMedia || 0, nMed = opts.firstMedia || 0;
     const urlOf = (src) => (src === '#poster' ? PNG1 : src === '#speaker' ? 'data:image/svg+xml;base64,' + PR.b64(new TextEncoder().encode(SPEAKER_SVG)) : extra.get(src) || (d.media && d.media[src]) || (/^data:/.test(src || '') ? src : null));
     async function part(src, kind) {
       const k = (kind || 'raw') + '|' + src;
@@ -987,6 +987,19 @@
       },
     };
   }
+
+  // comentarios de una diapositiva (formato clásico, con respuestas encadenadas); authorOf(nombre) -> {id, last}
+  function commentsXml(comments, authorOf) {
+    let cx = '';
+    const dt = (t) => { const x = new Date(t || Date.now()); return (isNaN(x) ? new Date() : x).toISOString().replace(/Z$/, ''); };
+    const cm = (au, x, y, t, text, parent) => { const a = authorOf(au); a.last++; const idx = a.last; cx += '<p:cm authorId="' + a.id + '" dt="' + dt(t) + '" idx="' + idx + '"><p:pos x="' + Math.round((x || 0) * 8) + '" y="' + Math.round((y || 0) * 8) + '"/><p:text>' + esc(text || '') + '</p:text>' + (parent ? '<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" timeZoneBias="0"><p15:parentCm authorId="' + parent[0] + '" idx="' + parent[1] + '"/></p15:threadingInfo></p:ext></p:extLst>' : '') + '</p:cm>'; return [a.id, idx]; };
+    for (const c of comments) {
+      const ref = cm(c.author, c.x, c.y, c.t, c.text);
+      for (const r of c.replies || []) cm(r.author, c.x, c.y, r.t, r.text, ref);
+    }
+    return HDR + '<p:cmLst ' + NSA + '>' + cx + '</p:cmLst>';
+  }
+  const authorsXml = (authors) => HDR + '<p:cmAuthorLst ' + NSA + '>' + [...authors].map(([n, a]) => '<p:cmAuthor id="' + a.id + '" name="' + esc(n) + '" initials="' + esc(n.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 3).toUpperCase()) + '" lastIdx="' + a.last + '" clrIdx="' + (a.id % 8) + '"/>').join('') + '</p:cmAuthorLst>';
 
   // ---------------------------------------------------------------- escritura completa
   async function write(d0, opts) {
@@ -1074,14 +1087,7 @@
       // comentarios (formato clásico, con respuestas encadenadas)
       if (s.comments && s.comments.length) {
         const cp = 'ppt/comments/comment' + ++nComments + '.xml';
-        let cx = '';
-        const dt = (t) => { const x = new Date(t || Date.now()); return (isNaN(x) ? new Date() : x).toISOString().replace(/Z$/, ''); };
-        const cm = (au, x, y, t, text, parent) => { const a = authorOf(au); a.last++; const idx = a.last; cx += '<p:cm authorId="' + a.id + '" dt="' + dt(t) + '" idx="' + idx + '"><p:pos x="' + Math.round((x || 0) * 8) + '" y="' + Math.round((y || 0) * 8) + '"/><p:text>' + esc(text || '') + '</p:text>' + (parent ? '<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" timeZoneBias="0"><p15:parentCm authorId="' + parent[0] + '" idx="' + parent[1] + '"/></p15:threadingInfo></p:ext></p:extLst>' : '') + '</p:cm>'; return [a.id, idx]; };
-        for (const c of s.comments) {
-          const ref = cm(c.author, c.x, c.y, c.t, c.text);
-          for (const r of c.replies || []) cm(r.author, c.x, c.y, r.t, r.text, ref);
-        }
-        put(cp, HDR + '<p:cmLst ' + NSA + '>' + cx + '</p:cmLst>', CT.comments);
+        put(cp, commentsXml(s.comments, authorOf), CT.comments);
         rels.add(RT.comments, cp);
       }
       put(path, xml, CT.slide);
@@ -1091,7 +1097,7 @@
     }
     if (authors.size) {
       pRels.add(RT.cmAuthors, 'ppt/commentAuthors.xml');
-      put('ppt/commentAuthors.xml', HDR + '<p:cmAuthorLst ' + NSA + '>' + [...authors].map(([n, a]) => '<p:cmAuthor id="' + a.id + '" name="' + esc(n) + '" initials="' + esc(n.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 3).toUpperCase()) + '" lastIdx="' + a.last + '" clrIdx="' + (a.id % 8) + '"/>').join('') + '</p:cmAuthorLst>', CT.cmAuthors);
+      put('ppt/commentAuthors.xml', authorsXml(authors), CT.cmAuthors);
     }
     pRels.add(RT.presProps, 'ppt/presProps.xml');
     pRels.add(RT.viewProps, 'ppt/viewProps.xml');
@@ -1172,5 +1178,8 @@
     return blob;
   }
 
-  PR.pptx = Object.assign(PR.pptx || {}, { write, svgCmds, flatten, arcToCubics });
+  PR.pptx = Object.assign(PR.pptx || {}, { write, svgCmds, flatten, arcToCubics,
+    // piezas que usa pptx-patch.js
+    OUT: { Rels, RT, CT, MAIN, ZIP_MIME, NSA, HDR, DATE_FLD, elXml, parasXml, fillXml, transXml, timingXml, notesXml, notesMasterXml, themeXml, makePkg, darkOf, tag, guid, clrXml, commentsXml, authorsXml },
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

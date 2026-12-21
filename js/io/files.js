@@ -1,5 +1,5 @@
-/* Archivos: guardado automático en el navegador (IndexedDB, con respaldo en localStorage), presentaciones
-   recientes, historial de versiones, abrir (PowerPoint .pptx/.ppsx/.potx, copia completa .json, esquema
+/* Archivos: guardado automático en el .pptx abierto (disk.js y pptx-patch.js) y en el navegador (IndexedDB,
+   con respaldo en localStorage), presentaciones recientes, historial de versiones, abrir (PowerPoint .pptx/.ppsx/.potx, copia completa .json, esquema
    .md/.txt e imágenes, que forman un álbum) y guardar (PowerPoint, plantilla, presentación con diapositivas
    o copia completa) en el mismo archivo cuando el navegador lo permite, o como descarga. */
 (function () {
@@ -129,6 +129,7 @@
   }
 
   const F = (PR.files = {
+    diskVer: 0, diskTimer: null, writing: null, dropped: null,
     currentId: null, pending: false, timer: null, saving: null, lastVersion: 0, recent: [], warned: false,
 
     // ------------------------------------------------------------ guardado automático en el navegador
@@ -143,24 +144,151 @@
       const rec = await store.get('data', id);
       if (!rec || !rec.data || !Array.isArray(rec.data.slides)) return null;
       const meta = (await store.get('meta', id)) || {};
-      return { data: rec.data, meta: { id, fileName: meta.fileName || '', cur: meta.cur || 0 } };
+      return { data: rec.data, meta: F.metaOf(meta, id) };
     },
+    metaOf(meta, id) { return { id, fileName: meta.fileName || '', cur: meta.cur || 0, external: !!meta.external, linked: meta.handle && meta.handle.getFile ? { handle: meta.handle, name: meta.fileName } : null }; },
     // la aplicación avisa cuando abre unos datos
     loaded() {
       F.currentId = A().docId;
       clearTimeout(F.timer);
       F.pending = false;
       F.lastVersion = Date.now();
-      PR.chrome.setSaved('');
+      clearTimeout(F.diskTimer);
+      F.diskTimer = null;
+      F.diskVer = A().deck.version;
+      F.status();
     },
-    dirty() {
+    dirty(info) {
+      const a = A();
+      // los ajustes que hace la aplicación al mostrar una diapositiva no son cambios del usuario
+      if (info && info.silent && !F.changed(a.deck.version - 1)) F.diskVer = a.deck.version;
       F.pending = true;
-      if (A().prefs.autosave === false) { PR.chrome.setSaved('Cambios sin guardar'); return; }
-      PR.chrome.setSaved('Cambios sin guardar…');
+      if (a.prefs.autosave === false) { F.status(); return; }
+      F.scheduleDisk();
+      F.status();
       clearTimeout(F.timer);
       F.timer = setTimeout(() => { F.saveNow(); }, 1200);
     },
-    flush() { if (F.pending && A() && A().prefs.autosave !== false) F.saveNow(); },
+    flush() {
+      if (!A() || !A().deck || A().prefs.autosave === false) return;
+      if (F.pending) F.saveNow();
+      if (F.changed() && PR.disk.canAutosave(A().source)) F.saveDisk(true);
+    },
+
+    // ------------------------------------------------------------ guardado automático en el archivo abierto
+    changed(ver) { return !!A().deck && (ver == null ? A().deck.version : ver) !== F.diskVer; },
+    // ¿hay cambios que todavía no están en el archivo?
+    unsaved() { const a = A(); return !!(a && a.deck && a.source && a.source.handle && (F.writing || F.changed())); },
+    // indicador junto al título; lib = estado de la copia del navegador
+    status(lib) {
+      const a = A(), s = a.source, say = PR.chrome.setSaved;
+      if (F.writing) return;
+      if (s && s.handle) {
+        const dirty = F.changed();
+        if (s.paused) say('Sin guardar en el archivo · ' + s.paused, true);
+        else if (dirty && s.lossy) say('Sin guardar en el archivo · Se perdería contenido de PowerPoint: pulsa Ctrl+S para decidir', true);
+        else if (dirty) say(a.prefs.autosave !== false && PR.disk.canAutosave(s) ? 'Guardado pendiente…' : 'Cambios sin guardar · Ctrl+S');
+        else say(s.saved ? 'Guardado en «' + s.name + '»' : PR.disk.canAutosave(s) && a.prefs.autosave !== false ? 'Autoguardado activo en «' + s.name + '»' : '');
+        return;
+      }
+      if (a.linked) { say('Copia del navegador · Ctrl+S para volver a abrir «' + a.linked.name + '»'); return; }
+      if (lib) say(lib + (a.fileName && !PR.android && /^Guardado/.test(lib) ? ' · el archivo no cambió' : ''), /^No se pudo/.test(lib));
+      else say(F.pending ? (a.prefs.autosave === false ? 'Cambios sin guardar' : 'Cambios sin guardar…') : '');
+    },
+    scheduleDisk() {
+      const a = A();
+      if (F.diskTimer || F.writing || a.prefs.autosave === false || !F.changed() || !PR.disk.canAutosave(a.source)) return;
+      // agrupa los cambios seguidos sin aplazar el guardado mientras se sigue escribiendo
+      F.diskTimer = setTimeout(() => { F.diskTimer = null; F.saveDisk(true); }, 1500);
+    },
+    // guarda en el archivo abierto; las escrituras van siempre una detrás de otra
+    async saveDisk(auto) {
+      while (F.writing) await F.writing;
+      const a = A();
+      if (!F.changed() && !(a.source && a.source.paused)) { F.status(); return true; }
+      if (!a.source || (auto && !PR.disk.canAutosave(a.source))) return false;
+      clearTimeout(F.diskTimer);
+      F.diskTimer = null;
+      const src = a.source, wasLossy = src.lossy;
+      const job = F.writeDisk(src, auto);
+      F.writing = job;
+      let ok = false;
+      try { ok = await job; } finally {
+        if (F.writing === job) F.writing = null;
+        F.status();
+      }
+      // el indicador es corto: el motivo y cómo seguir se muestran completos una vez
+      if (auto && a.source === src && src.paused) ui.toast('No se guardó en «' + src.name + '». ' + src.paused + ' Tus cambios siguen en pantalla.', 9000);
+      else if (auto && a.source === src && src.lossy && !wasLossy) ui.toast('Este cambio haría perder contenido de PowerPoint en «' + src.name + '», así que no se guardó en el archivo. Pulsa Ctrl+S para decidir.', 9000);
+      // lo que se editó durante la escritura necesita otra
+      if (ok) F.scheduleDisk();
+      return ok;
+    },
+    async writeDisk(src, auto) {
+      const a = A(), id = a.docId, say = (t) => PR.chrome.setSaved(t);
+      const mine = () => a.docId === id && a.source === src;
+      try {
+        if (!auto) src.paused = '';
+        say('Guardando en «' + src.name + '»…');
+        await PR.disk.authorize(src, () => say('Autoriza la escritura en el aviso del navegador'));
+        await PR.disk.check(src);
+        say('Guardando en «' + src.name + '»…');
+        const ver = a.deck.version, org = a.origin, r = await F.build(extOf(src.name), org);
+        const fresh = r.losses.filter((x) => !src.accepted.has(x));
+        src.lossy = false;
+        if (fresh.length) {
+          if (auto) { src.lossy = true; return false; }
+          const v = await F.askLoss(src.name, fresh);
+          if (v === 'as') { setTimeout(() => F.saveAs('pptx'), 0); }
+          if (v !== 'ok') { src.lossy = true; return false; }
+          fresh.forEach((x) => src.accepted.add(x));
+        }
+        await PR.disk.write(src, r.blob);
+        src.saved = true;
+        if (mine()) {
+          F.diskVer = ver;
+          if (r.full && a.origin === org) { a.origin = null; a.external = false; }
+        }
+        return true;
+      } catch (e) {
+        console.warn(e);
+        src.paused = errText(e);
+        if (!auto) ui.alert(errText(e) + '\n\nTus cambios siguen en pantalla.', 'No se pudo guardar «' + src.name + '»');
+        return false;
+      }
+    },
+    // contenido del archivo: sobre el paquete original si se conserva -> {blob, losses, full}
+    async build(fmt, org) {
+      const a = A(), d0 = a.deck.data;
+      const d = Object.assign({}, d0, { props: Object.assign({}, d0.props, { modified: new Date().toISOString(), author: (d0.props && d0.props.author) || (org ? '' : a.prefs.author) || '' }) });
+      if (fmt === 'json') return { blob: new Blob([JSON.stringify(d)], { type: KINDS.json.mime }), losses: [] };
+      let warns = [];
+      const r = await PR.pptx.save(d, org, Object.assign({ kind: fmt, onWarnings: (w) => { warns = w || []; } }, PR.exporter ? PR.exporter.pptxHooks(d) : {}));
+      r.warns = warns;
+      return r;
+    },
+    askLoss(name, losses) {
+      return new Promise((res) => {
+        let v = null;
+        ui.dialog({
+          title: 'Se perdería contenido de «' + name + '»', width: 520,
+          body: h('div', h('p.dlg-msg', 'Para guardar estos cambios en el mismo archivo hay que sustituir contenido de PowerPoint que esta aplicación no puede mantener:'), h('ul', ...losses.map((x) => h('li', x))), h('p.dlg-msg', 'Con «Guardar como…» el archivo original queda intacto. También puedes deshacer el cambio con Ctrl+Z.')),
+          buttons: [{ label: 'Cancelar' }, { label: 'Guardar en el original', danger: true, action: () => { v = 'ok'; } }, { label: 'Guardar como…', primary: true, action: () => { v = 'as'; } }],
+          onClose: () => res(v),
+        });
+      });
+    },
+    // antes de cambiar de presentación: termina de guardar la actual
+    async leave() {
+      F.flush();
+      if (F.saving) await F.saving;
+      const a = A();
+      while (F.writing) await F.writing;
+      if (a.prefs.autosave !== false && a.source && F.changed() && PR.disk.canAutosave(a.source)) await F.saveDisk(true);
+      if (!F.unsaved()) return true;
+      if (F.pending || a.prefs.autosave === false) await F.saveNow();
+      return ui.confirm('Los últimos cambios no están guardados en «' + a.source.name + '». Quedan solo en la copia del navegador (Archivo › Recientes).', { title: 'Cambios sin guardar en el archivo', ok: 'Continuar', cancel: 'Volver' });
+    },
     async saveNow() {
       const a = A();
       if (!a || !a.deck) return false;
@@ -169,11 +297,12 @@
       F.pending = false;
       const id = (F.currentId = a.docId);
       const d = a.deck.data;
-      const meta = { id, title: d.title || 'Presentación sin título', modified: new Date().toISOString(), slides: d.slides.length, fileName: a.fileName || '', cur: a.cur };
-      PR.chrome.setSaved('Guardando…');
+      const meta = { id, title: d.title || 'Presentación sin título', modified: new Date().toISOString(), slides: d.slides.length, fileName: a.fileName || '', cur: a.cur, external: a.external, handle: (a.source && a.source.handle) || (a.linked && a.linked.handle) || null };
+      F.status('Guardando…');
       const job = (async () => {
         const ok1 = await store.put('data', { id, data: d });
-        const ok2 = await store.put('meta', meta);
+        // el acceso al archivo se recuerda para volver a abrirlo tras recargar (el navegador pedirá permiso otra vez)
+        const ok2 = await store.put('meta', meta).catch(() => store.put('meta', Object.assign({}, meta, { handle: null })));
         if (ok1 !== false) LS.set(CUR_KEY, id);
         return ok1 !== false && ok2 !== false;
       })();
@@ -181,7 +310,7 @@
       let ok = false;
       try { ok = await job; } catch (e) { ok = false; }
       F.saving = null;
-      if (!F.pending) PR.chrome.setSaved(ok ? 'Guardado en este navegador' : 'No se pudo guardar en el navegador');
+      if (!F.pending) F.status(ok ? 'Guardado en este navegador' : 'No se pudo guardar en el navegador');
       if (!ok && !F.warned) { F.warned = true; ui.toast('No se pudo guardar en el almacenamiento del navegador (quizá esté lleno). Guarda una copia con Ctrl+S.', 8000); }
       if (ok && Date.now() - F.lastVersion > AUTO_VERSION_MS && a.deck.undoStack.length) {
         F.lastVersion = Date.now();
@@ -198,13 +327,11 @@
     },
     recentList() { return F.recent.filter((m) => m.id !== F.currentId); },
     async openRecent(id) {
-      if (id === F.currentId) return;
-      F.flush();
-      if (F.saving) await F.saving;
+      if (id === F.currentId || !(await F.leave())) return;
       const rec = await store.get('data', id);
       if (!rec || !rec.data) { ui.toast('No se encontró la presentación.'); F.refreshRecent(); return; }
       const meta = (await store.get('meta', id)) || {};
-      A().load(rec.data, { id, fileName: meta.fileName || '', cur: meta.cur || 0 });
+      A().load(rec.data, F.metaOf(meta, id));
       LS.set(CUR_KEY, id);
       F.refreshRecent();
       ui.toast('Se abrió «' + (rec.data.title || 'Presentación') + '».');
@@ -219,8 +346,7 @@
     // ------------------------------------------------------------ nueva presentación
     async newDoc(data) {
       const a = A();
-      F.flush();
-      if (F.saving) await F.saving;
+      if (!(await F.leave())) return false;
       a.load(data || blankDeck(), { fileName: '' });
       // las plantillas y las presentaciones creadas con IA se guardan enseguida
       if (data) await F.saveNow();
@@ -263,24 +389,35 @@
         ui.toast(files.length + ' imágenes, una en cada diapositiva.');
       } catch (e) { console.error(e); ui.alert('No se pudieron abrir las imágenes: ' + errText(e), 'Abrir'); }
     },
+    async openDropped(file) {
+      const d = F.dropped;
+      F.dropped = null;
+      const handle = d && d.file === file ? await d.handle : null;
+      return F.openFile(file, handle && handle.kind === 'file' ? handle : null);
+    },
     async openFile(file, handle) {
+      if (!(await F.leave())) return;
       const name = file.name || 'presentación';
       const ext = extOf(name);
       ui.toast('Abriendo «' + name + '»…', 2500);
       try {
+        // si se vuelve a elegir el mismo archivo hay que leer lo que se acaba de guardar
+        if (handle) file = await handle.getFile();
         const data = await F.parseFile(file);
         const warns = data.warnings || [];
         delete data.warnings;
-        F.flush();
-        if (F.saving) await F.saving;
-        // las plantillas se abren como una presentación nueva; los .pptm y .ppsx se guardan como .pptx
+        // las plantillas se abren como una presentación nueva
         const keep = /^(pptx|pptm|ppsx|ppsm|json)$/.test(ext);
-        A().load(data, { fileName: keep ? name : '', handle: /^(pptx|json)$/.test(ext) ? handle || null : null });
+        const origin = data.origin || null;
+        if (origin) origin.kind = PR.disk.direct(name) ? ext : /^pot/.test(ext) ? 'potx' : 'pptx';
+        const source = keep && handle ? PR.disk.source(handle, file) : null;
+        A().load(data, { fileName: keep ? name : '', source, origin });
         await F.saveNow();
-        let msg = 'Se abrió «' + name + '».';
-        if (/^(pptm|ppsm|potm)$/.test(ext)) msg += ' Las macros no se conservan.';
+        let msg = 'Se abrió «' + name + '».' + (PR.disk.canAutosave(source) && A().prefs.autosave !== false ? ' Los cambios se guardarán en este mismo archivo.' : '');
+        if (ext === 'potm') msg += ' Las macros no se conservan.';
+        if (origin && origin.hidden) msg += ' ' + (origin.hidden === 1 ? 'Hay un objeto que aquí no se ve' : 'Hay ' + origin.hidden + ' objetos que aquí no se ven') + ', pero se conserva' + (origin.hidden === 1 ? '' : 'n') + ' en el archivo.';
         if (warns.length) { msg += ' ' + warns.length + (warns.length === 1 ? ' aviso' : ' avisos') + ' al importar (detalles en la consola del navegador).'; console.warn('Avisos al importar «' + name + '»:\n- ' + warns.join('\n- ')); }
-        ui.toast(msg, warns.length ? 7000 : 3500);
+        ui.toast(msg, warns.length || (origin && origin.hidden) ? 7000 : 4000);
       } catch (e) {
         console.error(e);
         ui.alert('No se pudo abrir «' + name + '».\n' + errText(e), 'Abrir archivo');
@@ -321,17 +458,35 @@
 
     // ------------------------------------------------------------ guardar
     async save() {
-      const a = A(), hd = a.fileHandle, ext = extOf(a.fileName);
-      if (hd && /^(pptx|json)$/.test(ext)) {
-        let ok = true;
-        try {
-          if (hd.queryPermission && (await hd.queryPermission({ mode: 'readwrite' })) !== 'granted') ok = (await hd.requestPermission({ mode: 'readwrite' })) === 'granted';
-        } catch (e) { ok = false; }
-        if (ok) return F.write(ext, hd, a.fileName);
-      }
+      const a = A(), ext = extOf(a.fileName);
+      if (PR.textedit.active) PR.textedit.syncFromDom();
+      // (los .json también se guardan en su archivo, pero solo con Ctrl+S)
+      if (a.source && a.source.handle && (PR.disk.direct(a.source.name) || ext === 'json')) return F.saveDisk(false);
+      if (a.linked) return F.reopenDialog();
       // sin acceso directo a los archivos (Firefox, Safari): se descarga con el mismo nombre
       if ((PR.android || !window.showSaveFilePicker) && /^(pptx|json)$/.test(ext)) return F.write(ext, null, a.fileName);
       return F.saveAs('pptx');
+    },
+    // copia recuperada tras recargar la página: el archivo hay que abrirlo otra vez para poder escribir en él
+    reopenDialog() {
+      const a = A(), l = a.linked;
+      return new Promise((res) => {
+        let v = null;
+        ui.dialog({
+          title: 'Volver a abrir «' + l.name + '»', width: 520,
+          body: h('p.dlg-msg', 'Al recargar o cerrar la página, el navegador deja de dar acceso al archivo. Esta es la copia que quedó en el navegador.\n\nVuelve a abrir el archivo para seguir guardando en él. Si esta copia tiene cambios que no llegaron al archivo, seguirá en Archivo › Recientes.'),
+          buttons: [{ label: 'Cancelar' }, { label: 'Guardar como…', action: () => { v = 'as'; } }, { label: 'Volver a abrir', primary: true, action: () => { v = 'open'; } }],
+          onClose: () => res(v),
+        });
+      }).then(async (v) => {
+        if (v === 'as') return F.saveAs('pptx');
+        if (v !== 'open') return false;
+        try {
+          await PR.disk.authorize({ handle: l.handle });
+          await F.openFile(await l.handle.getFile(), l.handle);
+          return true;
+        } catch (e) { ui.alert(errText(PR.disk.explain(e)).replace('para no perder los cambios', 'para guardar esta copia').replace(/Pulsa Ctrl\+S.*/, 'Usa Archivo › Abrir para elegirlo de nuevo.'), 'No se pudo abrir «' + l.name + '»'); return false; }
+      });
     },
     async saveAs(fmt) {
       fmt = KINDS[fmt] ? fmt : 'pptx';
@@ -342,41 +497,47 @@
         try { handle = await window.showSaveFilePicker({ suggestedName: base + K.ext, types: [{ description: K.desc, accept: { [K.mime]: [K.ext] } }] }); }
         catch (e) { if (e && e.name === 'AbortError') return false; handle = null; }
       }
+      // elegir el mismo archivo es guardar en él, con las mismas comprobaciones
+      if (handle && a.source && a.source.handle && handle.isSameEntry && (await handle.isSameEntry(a.source.handle)) && extOf(handle.name) === fmt) return F.saveDisk(false);
+      while (F.writing) await F.writing;
+      const ver = a.deck.version, id = a.docId;
       const ok = await F.write(fmt, handle, handle ? handle.name : base + K.ext);
-      if (ok && (fmt === 'pptx' || fmt === 'json')) {
+      if (ok && (fmt === 'pptx' || fmt === 'json') && a.docId === id) {
         a.fileName = handle ? handle.name : base + K.ext;
-        a.fileHandle = handle;
-        F.saveNow();
+        a.source = handle ? Object.assign(PR.disk.source(handle, await handle.getFile()), { saved: true }) : null;
+        a.linked = null;
+        if (ok.full) { a.origin = null; a.external = false; }
+        if (handle) F.diskVer = ver;
+        F.scheduleDisk();
+        await F.saveNow();
+        F.status();
       }
-      return ok;
+      return !!ok;
     },
-    // escribe el archivo (en el que eligió el usuario o como descarga)
+    // escribe un archivo nuevo (el que eligió el usuario) o lo descarga; devuelve lo que se escribió
     async write(fmt, handle, name) {
-      const a = A(), K = KINDS[fmt] || KINDS.pptx;
-      const was = F.pending;
+      const a = A();
       PR.chrome.setSaved('Guardando el archivo…');
       try {
-        const d0 = a.deck.data;
-        const d = Object.assign({}, d0, { props: Object.assign({}, d0.props, { modified: new Date().toISOString(), author: (d0.props && d0.props.author) || a.prefs.author || '' }) });
-        let blob, warns = [];
-        if (fmt === 'json') blob = new Blob([JSON.stringify(d)], { type: K.mime });
-        else blob = await PR.pptx.write(d, Object.assign({ kind: fmt, onWarnings: (w) => { warns = w || []; } }, PR.exporter ? PR.exporter.pptxHooks(d) : {}));
-        if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); }
-        else if (PR.android) {
-          if (!(await PR.android.save(blob, name))) {
-            PR.chrome.setSaved(F.pending ? 'Cambios sin guardar…' : '');
-            return false;
-          }
-        } else ui.download(blob, name);
+        const org = a.origin;
+        const r = await F.build(fmt, org), warns = r.warns || [];
+        const losses = r.losses.concat(fmt !== 'json' && !org && a.external && !PR.android ? ['Esta copia del navegador ya no incluye la plantilla ni los diseños originales del archivo de PowerPoint. Para conservarlos, vuelve a abrir el archivo original.'] : []);
+        if (losses.length && !(await ui.confirm('El archivo nuevo no tendrá todo lo que tenía el original:\n\n• ' + losses.join('\n• '), { title: 'Guardar «' + name + '»', ok: 'Guardar de todos modos' }))) { F.status(); return null; }
+        if (handle) {
+          const w = await handle.createWritable();
+          try { await w.write(r.blob); await w.close(); } catch (e) { try { await w.abort(); } catch (e2) { /* ya se cerró */ } throw e; }
+        } else if (PR.android) {
+          if (!(await PR.android.save(r.blob, name))) { F.status(); return null; }
+        } else ui.download(r.blob, name);
         if (warns.length) console.warn('Avisos al guardar «' + name + '»:\n- ' + warns.join('\n- '));
         ui.toast(((handle || PR.android) ? 'Guardado en «' + name + '».' : 'Se descargó «' + name + '».') + (warns.length ? ' ' + warns.length + (warns.length === 1 ? ' aviso' : ' avisos') + ' (detalles en la consola).' : ''), warns.length ? 6000 : 3000);
-        PR.chrome.setSaved(F.pending && !was ? 'Cambios sin guardar…' : 'Guardado');
-        return true;
+        F.status(handle || PR.android ? 'Guardado' : 'Descarga iniciada');
+        return r;
       } catch (e) {
         console.error(e);
-        PR.chrome.setSaved('No se pudo guardar');
-        ui.alert('No se pudo guardar «' + name + '»: ' + errText(e), 'Guardar');
-        return false;
+        PR.chrome.setSaved('No se pudo guardar', true);
+        ui.alert('No se pudo guardar «' + name + '»: ' + errText(PR.disk.explain(e)), 'Guardar');
+        return null;
       }
     },
 
@@ -401,7 +562,10 @@
       if (!data) { ui.toast('No se encontró la versión.'); return; }
       await F.saveVersion('Antes de restaurar', true);
       const a = A();
-      a.load(PR.clone(data), { id: F.currentId, fileName: a.fileName, handle: a.fileHandle, cur: a.cur });
+      while (F.writing) await F.writing;
+      a.load(PR.clone(data), { id: F.currentId, fileName: a.fileName, source: a.source, origin: a.origin, external: a.external, linked: a.linked, cur: a.cur });
+      F.diskVer = -1;
+      F.scheduleDisk();
       await F.saveNow();
       ui.toast('Versión restaurada. La anterior se guardó como «Antes de restaurar».', 5000);
     },

@@ -59,7 +59,7 @@
   const A = (PR.app = {
     deck: null, cur: 0, sel: [], scope: null, slideSel: new Set(), cellSel: null,
     view: 'normal', zoom: 'fit', z: 1, prefs: loadPrefs(), tool: null, painter: null, clip: null, quiet: false,
-    docId: null, fileName: '', fileHandle: null, focusArea: 'stage', lastFontColor: 'acc2', lastHighlight: '#ffff00', lastFill: 'acc1', lastLine: 'acc1',
+    docId: null, fileName: '', source: null, origin: null, linked: null, external: false, focusArea: 'stage', lastFontColor: 'acc2', lastHighlight: '#ffff00', lastFill: 'acc1', lastLine: 'acc1',
 
     savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(A.prefs)); } catch (e) { /* sin almacenamiento */ } },
     pref(k, v) { A.prefs[k] = v; A.savePrefs(); },
@@ -82,7 +82,7 @@
       PR.ribbon.show('Inicio');
       // la aplicación ya está lista (los lectores de pantalla dejan de tratarla como «cargando»)
       document.getElementById('app').removeAttribute('aria-busy');
-      window.addEventListener('beforeunload', () => PR.files.flush());
+      window.addEventListener('beforeunload', (e) => { PR.files.flush(); if (PR.files.unsaved()) { e.preventDefault(); e.returnValue = ''; } });
       document.addEventListener('visibilitychange', () => { if (document.hidden) PR.files.flush(); });
       if (window.AndroidSlides && await listenForDocuments()) return;
       // el primer arranque enseña una guía breve
@@ -101,7 +101,12 @@
       } else A.deck.load(data);
       A.docId = meta.id || PR.uid('d');
       A.fileName = meta.fileName || '';
-      A.fileHandle = meta.handle || null;
+      // source: archivo en el que se guarda; origin: paquete de PowerPoint del que salió;
+      // linked: archivo de una copia recuperada del navegador (hay que volver a abrirlo para guardar en él)
+      A.source = meta.source || null;
+      A.origin = meta.origin || null;
+      A.external = !!(meta.external || meta.origin);
+      A.linked = meta.linked || null;
       A.cur = PR.clamp(meta.cur || 0, 0, A.deck.slides.length - 1);
       A.sel = []; A.scope = null; A.cellSel = null; A.tool = null; A.painter = null;
       A.slideSel = new Set([A.deck.slide(A.cur).id]);
@@ -222,7 +227,7 @@
       if (A.scope && !O.el(sl, A.scope)) A.scope = null;
       for (const id of Array.from(A.slideSel)) if (!d.slideById(id)) A.slideSel.delete(id);
       if (!A.slideSel.size || info.undo || info.redo) A.slideSel = new Set([d.slide(A.cur).id]);
-      PR.files.dirty();
+      PR.files.dirty(info);
       if (info.silent) { PR.thumbs.update(info, true); return; }
       if (A.quiet) { PR.thumbs.update(info, true); PR.chrome.status(); PR.chrome.undoState(); return; }
       PR.editor.render();

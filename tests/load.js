@@ -6,7 +6,7 @@ const files = [
   'core/base.js', 'core/themes.js',
   'model/text.js', 'model/ops.js', 'model/deck.js', 'model/smart.js', 'model/geom.js',
   'view/shapes.js', 'view/chart.js', 'view/render.js',
-  'io/zip.js', 'io/xml.js', 'io/pptx.js', 'io/pptx-write.js', 'io/templates.js',
+  'io/zip.js', 'io/xml.js', 'io/pptx.js', 'io/pptx-write.js', 'io/pptx-patch.js', 'io/templates.js',
 ];
 for (const f of files) require(path.join(__dirname, '..', 'js', f));
 

@@ -43,6 +43,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #doc-title:hover { border-color: var(--border); }
 #doc-title:focus { background: var(--panel); border-color: var(--accent); outline: none; }
 #save-state { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#save-state.warn { color: var(--danger); font-weight: 600; }
 #mode-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 15px; background: var(--panel); cursor: pointer; }
 #mode-btn:hover { background: var(--hover); }
 #mode-btn.suggest { background: var(--suggest-weak); border-color: var(--suggest); color: var(--suggest); }
